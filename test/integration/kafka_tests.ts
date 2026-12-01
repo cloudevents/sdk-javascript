@@ -329,4 +329,56 @@ describe("Kafka transport", () => {
     expect(eventDeserialized.data).to.deep.equal(dataBinary);
     expect(eventDeserialized.data_base64).to.equal(data_base64);
   });
+
+  it("Omits undefined headers and duplicate ce_datacontenttype in binary messages", () => {
+    const msgWithoutOptionals = Kafka.binary(new CloudEvent({ source, type, id }));
+    for (const [header, val] of Object.entries(msgWithoutOptionals.headers)) {
+      expect(val, `header ${header} should not be undefined`).to.not.equal(undefined);
+    }
+    expect(msgWithoutOptionals.headers).to.not.have.property("ce_datacontenttype");
+
+    const msgWithContentType = Kafka.binary(fixture);
+    expect(msgWithContentType.headers[CONSTANTS.HEADER_CONTENT_TYPE]).to.equal(datacontenttype);
+    expect(msgWithContentType.headers).to.not.have.property("ce_datacontenttype");
+  });
+
+  it("Round-trips binary messages with no data or falsy data", () => {
+    for (const dataValue of [undefined, "", 0, false]) {
+      const original = new CloudEvent({
+        source,
+        type,
+        ...(dataValue !== undefined ? { data: dataValue } : {}),
+      });
+      const message = Kafka.binary(original);
+      const decoded = Kafka.toEvent(message) as CloudEvent<unknown>;
+      expect(decoded.data).to.equal(dataValue);
+    }
+  });
+
+  it("Parses structured and binary messages with mixed-case Content-Type headers", () => {
+    const structuredMsg: KafkaMessage<string> = {
+      key,
+      body: undefined,
+      value: JSON.stringify({ id, source, type, specversion: V1, data }),
+      headers: { "Content-Type": CONSTANTS.DEFAULT_CE_CONTENT_TYPE },
+    };
+    const structuredEvent = Kafka.toEvent(structuredMsg) as CloudEvent<Idata>;
+    expect(structuredEvent.id).to.equal(id);
+    expect(structuredEvent.data).to.deep.equal(data);
+
+    const binaryMsg: KafkaMessage<string> = {
+      key,
+      body: undefined,
+      value: JSON.stringify(data),
+      headers: {
+        "Content-Type": "application/json",
+        [KAFKA_CE_HEADERS.ID]: id,
+        [KAFKA_CE_HEADERS.SOURCE]: source,
+        [KAFKA_CE_HEADERS.TYPE]: type,
+      },
+    };
+    const binaryEvent = Kafka.toEvent(binaryMsg) as CloudEvent<Idata>;
+    expect(binaryEvent.datacontenttype).to.equal("application/json");
+    expect(binaryEvent.data).to.deep.equal(data);
+  });
 });

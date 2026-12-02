@@ -381,4 +381,37 @@ describe("Kafka transport", () => {
     expect(binaryEvent.datacontenttype).to.equal("application/json");
     expect(binaryEvent.data).to.deep.equal(data);
   });
+
+  it("Skips empty ce_time header and empty application/json value in binary messages", () => {
+    const emptyTimeMsg: KafkaMessage<string> = {
+      key,
+      body: undefined,
+      value: "",
+      headers: {
+        [CONSTANTS.HEADER_CONTENT_TYPE]: "application/json",
+        [KAFKA_CE_HEADERS.ID]: id,
+        [KAFKA_CE_HEADERS.SOURCE]: source,
+        [KAFKA_CE_HEADERS.TYPE]: type,
+        [KAFKA_CE_HEADERS.TIME]: "",
+      },
+    };
+    const decoded = Kafka.toEvent(emptyTimeMsg) as CloudEvent<string>;
+    expect(decoded.id).to.equal(id);
+    expect(decoded.data).to.equal("");
+    expect(decoded.time).to.be.a("string").and.not.equal("");
+
+    const emptyBufMsg: KafkaMessage<Buffer> = {
+      key,
+      body: undefined,
+      value: Buffer.alloc(0),
+      headers: {
+        [CONSTANTS.HEADER_CONTENT_TYPE]: "application/json",
+        [KAFKA_CE_HEADERS.ID]: id,
+        [KAFKA_CE_HEADERS.SOURCE]: source,
+        [KAFKA_CE_HEADERS.TYPE]: type,
+      },
+    };
+    const decodedBuf = Kafka.toEvent(emptyBufMsg) as CloudEvent<Buffer>;
+    expect(decodedBuf.data).to.deep.equal(Buffer.alloc(0));
+  });
 });

@@ -183,13 +183,13 @@ function parseBinary<T>(message: KafkaMessage<T>): CloudEvent<T> {
 
   for (const key in KAFKA_CE_HEADERS) {
     const h = KAFKA_CE_HEADERS[key];
-    if (headers[h] !== undefined) {
+    if (headers[h]) {
       eventObj[HEADER_MAP[h]] = headers[h];
       if (h === KAFKA_CE_HEADERS.TIME) {
         eventObj.time = new Date(eventObj.time as string).toISOString();
       }
-      delete headers[h];
     }
+    delete headers[h];
   }
 
   // Any remaining headers are extension attributes
@@ -262,11 +262,11 @@ function extractBinaryData<T>(message: KafkaMessage<T>, cleanHeaders = sanitize(
   // If the event data is JSON, go ahead and parse it
   const datacontenttype = cleanHeaders[CONSTANTS.HEADER_CONTENT_TYPE] as string;
   if (!!datacontenttype && datacontenttype.startsWith(CONSTANTS.MIME_JSON)) {
-    if (typeof message.value === "string") {
+    if (typeof message.value === "string" && message.value.length > 0) {
       data = JSON.parse(message.value);
-    } else if (typeof message.value === "object" && Buffer.isBuffer(message.value)) {
+    } else if (typeof message.value === "object" && Buffer.isBuffer(message.value) && message.value.length > 0) {
       data = JSON.parse(message.value.toString());
-    } 
+    }
   }
   return data;
 }

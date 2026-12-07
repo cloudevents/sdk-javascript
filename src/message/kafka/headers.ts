@@ -59,12 +59,18 @@ export function headersFor<T>(event: CloudEventV1<T>): Headers {
   const headers: Headers = {};
 
   Object.getOwnPropertyNames(event).forEach((property) => {
-    // Ignore the 'data' property
-    // it becomes the Kafka message's 'value' field
-    if (property != CONSTANTS.CE_ATTRIBUTES.DATA && property != CONSTANTS.STRUCTURED_ATTRS_1.DATA_BASE64) {
+    const value = event[property];
+    // Ignore undefined properties, 'data' (mapped to message value), and
+    // 'datacontenttype' (mapped directly to 'content-type' per Kafka binding 3.2.1).
+    if (
+      value !== undefined &&
+      property !== CONSTANTS.CE_ATTRIBUTES.DATA &&
+      property !== CONSTANTS.STRUCTURED_ATTRS_1.DATA_BASE64 &&
+      property !== CONSTANTS.CE_ATTRIBUTES.CONTENT_TYPE
+    ) {
       // all CloudEvent property names get prefixed with 'ce_'
       // https://github.com/cloudevents/spec/blob/v1.0.1/kafka-protocol-binding.md#3231-property-names
-      headers[`ce_${property}`] = event[property] as string;
+      headers[`ce_${property}`] = value as string;
     }
   });
 

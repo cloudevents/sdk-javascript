@@ -65,9 +65,9 @@ function toBinaryKafkaMessage<T>(event: CloudEventV1<T>): KafkaMessage<T | undef
   // 3.2.1. Content Type
   // For the binary mode, the header content-type property MUST be mapped directly
   // to the CloudEvents datacontenttype attribute.
-  const headers: Headers = { 
-    ...{ [CONSTANTS.HEADER_CONTENT_TYPE]: event.datacontenttype }, 
-    ...headersFor(event)
+  const headers: Headers = {
+    ...(event.datacontenttype !== undefined ? { [CONSTANTS.HEADER_CONTENT_TYPE]: event.datacontenttype } : {}),
+    ...headersFor(event),
   };
   return {
     headers,
@@ -118,21 +118,21 @@ function deserializeKafkaMessage<T>(message: Message): CloudEvent<T> | CloudEven
     throw new ValidationError("No CloudEvent detected");
   }
   const m = message as KafkaMessage<T>;
-  if (!m.value) {
-    throw new ValidationError("Value is null or undefined");
-  }
   if (!m.headers) {
     throw new ValidationError("Headers are null or undefined");
   }
   const cleanHeaders: Headers = sanitize(m.headers);
   const mode: Mode = getMode(cleanHeaders);
+  if (mode !== Mode.BINARY && (m.value === null || m.value === undefined || m.value === "")) {
+    throw new ValidationError("Value is null or undefined");
+  }
   switch (mode) {
     case Mode.BINARY:
       return parseBinary(m);
     case Mode.STRUCTURED:
-      return parseStructured(m as unknown as KafkaMessage<string>);
+      return parseStructured(m as unknown as KafkaMessage<string>, cleanHeaders);
     case Mode.BATCH:
-      return parseBatched(m as unknown as KafkaMessage<string>);
+      return parseBatched(m as unknown as KafkaMessage<string>, cleanHeaders);
     default:
       throw new ValidationError("Unknown Message mode");
   }
@@ -177,18 +177,19 @@ function getMode(headers: Headers): Mode {
 function parseBinary<T>(message: KafkaMessage<T>): CloudEvent<T> {
   const eventObj: { [key: string ]: unknown } = {};
   const headers = { ...message.headers };
+  const cleanHeaders = sanitize(message.headers);
 
-  eventObj.datacontenttype = headers[CONSTANTS.HEADER_CONTENT_TYPE];
+  eventObj.datacontenttype = cleanHeaders[CONSTANTS.HEADER_CONTENT_TYPE];
 
   for (const key in KAFKA_CE_HEADERS) {
     const h = KAFKA_CE_HEADERS[key];
-    if (!!headers[h]) {
+    if (headers[h]) {
       eventObj[HEADER_MAP[h]] = headers[h];
       if (h === KAFKA_CE_HEADERS.TIME) {
         eventObj.time = new Date(eventObj.time as string).toISOString();
       }
-      delete headers[h];
     }
+    delete headers[h];
   }
 
   // Any remaining headers are extension attributes
@@ -202,7 +203,7 @@ function parseBinary<T>(message: KafkaMessage<T>): CloudEvent<T> {
 
   return new CloudEvent<T>({
     ...eventObj,
-    data: extractBinaryData(message),
+    data: extractBinaryData(message, cleanHeaders),
     partitionkey: message.key,
   }, false);
 }
@@ -210,14 +211,16 @@ function parseBinary<T>(message: KafkaMessage<T>): CloudEvent<T> {
 /**
  * Parses a structured kafka CE message and returns a CloudEvent
  * @param {KafkaMessage<T>} message the message
+ * @param {Headers} cleanHeaders lowercased headers
  * @returns {CloudEvent<T>} a KafkaEvent<T>
  */
-function parseStructured<T>(message: KafkaMessage<string>): CloudEvent<T> {
+function parseStructured<T>(message: KafkaMessage<string>, cleanHeaders = sanitize(message.headers)): CloudEvent<T> {
   // Although the format of a structured encoded event could be something
   // other than JSON, e.g. XML, we currently only support JSON
   // encoded structured events.
-  if (!message.headers[CONSTANTS.HEADER_CONTENT_TYPE]?.startsWith(CONSTANTS.MIME_CE_JSON)) {
-    throw new ValidationError(`Unsupported event encoding ${message.headers[CONSTANTS.HEADER_CONTENT_TYPE]}`);
+  const contentType = cleanHeaders[CONSTANTS.HEADER_CONTENT_TYPE];
+  if (!contentType?.startsWith(CONSTANTS.MIME_CE_JSON)) {
+    throw new ValidationError(`Unsupported event encoding ${contentType}`);
   }
   const eventObj = JSON.parse(message.value);
   // `time` is optional, so only normalize it when the event has one.
@@ -233,14 +236,16 @@ function parseStructured<T>(message: KafkaMessage<string>): CloudEvent<T> {
 /**
  * Parses a batch kafka CE message and returns a CloudEvent[]
  * @param {KafkaMessage<T>} message the message
+ * @param {Headers} cleanHeaders lowercased headers
  * @returns {CloudEvent<T>[]} an array of KafkaEvent<T>
  */
-function parseBatched<T>(message: KafkaMessage<string>): CloudEvent<T>[] {
+function parseBatched<T>(message: KafkaMessage<string>, cleanHeaders = sanitize(message.headers)): CloudEvent<T>[] {
   // Although the format of batch encoded events could be something
   // other than JSON, e.g. XML, we currently only support JSON
   // encoded structured events.
-  if (!message.headers[CONSTANTS.HEADER_CONTENT_TYPE]?.startsWith(CONSTANTS.MIME_CE_BATCH)) {
-    throw new ValidationError(`Unsupported event encoding ${message.headers[CONSTANTS.HEADER_CONTENT_TYPE]}`);
+  const contentType = cleanHeaders[CONSTANTS.HEADER_CONTENT_TYPE];
+  if (!contentType?.startsWith(CONSTANTS.MIME_CE_BATCH)) {
+    throw new ValidationError(`Unsupported event encoding ${contentType}`);
   }
   const events = JSON.parse(message.value) as Record<string, unknown>[];
   return events.map((e) => new CloudEvent({ ...e, partitionkey: message.key }, false));
@@ -249,18 +254,19 @@ function parseBatched<T>(message: KafkaMessage<string>): CloudEvent<T>[] {
 /**
  * Gets the data from a binary kafka ce message as T
  * @param {KafkaMessage} message a KafkaMessage
+ * @param {Headers} cleanHeaders lowercased headers
  * @returns {string | undefined} the data in the message
  */
-function extractBinaryData<T>(message: KafkaMessage<T>): T {
+function extractBinaryData<T>(message: KafkaMessage<T>, cleanHeaders = sanitize(message.headers)): T {
   let data = message.value as T;
   // If the event data is JSON, go ahead and parse it
-  const datacontenttype = message.headers[CONSTANTS.HEADER_CONTENT_TYPE] as string;
+  const datacontenttype = cleanHeaders[CONSTANTS.HEADER_CONTENT_TYPE] as string;
   if (!!datacontenttype && datacontenttype.startsWith(CONSTANTS.MIME_JSON)) {
-    if (typeof message.value === "string") {
+    if (typeof message.value === "string" && message.value.length > 0) {
       data = JSON.parse(message.value);
-    } else if (typeof message.value === "object" && Buffer.isBuffer(message.value)) {
+    } else if (typeof message.value === "object" && Buffer.isBuffer(message.value) && message.value.length > 0) {
       data = JSON.parse(message.value.toString());
-    } 
+    }
   }
   return data;
 }

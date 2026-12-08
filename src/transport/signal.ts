@@ -158,3 +158,24 @@ export function combineSignals(...candidates: Array<AbortSignal | undefined>): C
   });
   return { signal: controller.signal, dispose };
 }
+
+/** A signal which aborts after a delay, the reason it aborts with, and the cleanup of its timer */
+export interface TimeoutSignal {
+  signal: AbortSignal;
+  reason: DOMException;
+  dispose: () => void;
+}
+
+/**
+ * Create a signal which aborts with a `TimeoutError` after a delay
+ *
+ * @param {number} milliseconds the duration before the signal aborts
+ * @returns {TimeoutSignal} the signal, its abort reason and an idempotent timer cleanup function
+ */
+export function timeoutSignal(milliseconds: number): TimeoutSignal {
+  const controller = new AbortController();
+  const reason = new DOMException("The operation was aborted due to timeout", "TimeoutError");
+  const timer = setTimeout(() => controller.abort(reason), milliseconds);
+
+  return { signal: controller.signal, reason, dispose: () => clearTimeout(timer) };
+}

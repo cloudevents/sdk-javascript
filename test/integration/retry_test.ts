@@ -231,8 +231,9 @@ describe("withRetry()", () => {
 });
 
 describe("isRetryableHTTPError()", () => {
-  it("Retries network failures and temporary HTTP statuses", () => {
+  it("Retries network failures, timeouts and temporary HTTP statuses", () => {
     expect(isRetryableHTTPError(new HTTPTransportError("network"))).to.equal(true);
+    expect(isRetryableHTTPError(new HTTPTransportError("timeout"))).to.equal(true);
 
     for (const status of [408, 425, 429, 500, 502, 503, 504]) {
       expect(isRetryableHTTPError(httpStatusError(status)), `${status}`).to.equal(true);

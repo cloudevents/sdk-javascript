@@ -6,7 +6,7 @@
 import { Headers as CloudEventHeaders, Message } from "../../message";
 import CONSTANTS from "../../constants";
 import { Options, TransportFunction } from "../emitter";
-import { combineSignals, signalFrom } from "../signal";
+import { combineSignals, signalFrom, timeoutSignal } from "../signal";
 import { validateHeaderAdditions } from "./headers";
 
 /** The request options accepted by the Fetch implementation in the current environment */
@@ -28,17 +28,25 @@ export interface HTTPTransportOptions<TBody = string> {
   fetchOptions?: Omit<FetchRequestInit, "method" | "headers" | "body" | "signal">;
   /** Reads every response body; defaults to reading it as text */
   responseHandler?: HTTPResponseHandler<TBody>;
+  /**
+   * How long each send may take in milliseconds, reading the response included, from 0 to
+   * 2147483647. A send with no response by then rejects with a `timeout`
+   * {@linkcode HTTPTransportError}. There is no timeout by default
+   */
+  timeout?: number;
 }
 
 type HTTPMessageOptions = Pick<Options<FetchHeadersInit>, "headers" | "signal">;
 
 const supportedTransportOptions: Record<keyof HTTPTransportOptions<unknown>, true> = {
-  headers: true, fetchOptions: true, responseHandler: true,
+  headers: true, fetchOptions: true, responseHandler: true, timeout: true,
 };
 
 const supportedSendOptions: Record<keyof HTTPMessageOptions, true> = {
   headers: true, signal: true,
 };
+
+const MAX_TIMEOUT_MS = 2_147_483_647;
 
 /** What the built-in HTTP transport hands back for a send the sink accepted */
 export type HTTPTransportResponse<TBody = string> =
@@ -67,9 +75,10 @@ type HandledResponse =
  *
  * - `http-status`: the sink returned a response that was not 2xx
  * - `aborted`: a signal supplied by the caller aborted the request
+ * - `timeout`: the transport's `timeout` passed before a response arrived
  * - `network`: the request never produced a response, e.g. DNS, connection, or TLS failure
  */
-export type HTTPTransportErrorKind = "http-status" | "aborted" | "network";
+export type HTTPTransportErrorKind = "http-status" | "aborted" | "timeout" | "network";
 
 /**
  * What an {@linkcode HTTPTransportError} reports alongside its {@linkcode HTTPTransportErrorKind}
@@ -144,6 +153,7 @@ export function httpTransport(
   const sinkHeaders = credentialsFrom(url);
   const transportHeaders = headersFrom(options.headers);
   const responseHandler = responseHandlerFrom(options.responseHandler);
+  const timeoutMs = timeoutFrom(options.timeout);
   const fetchOptions: FetchRequestInit = {
     ...options.fetchOptions,
     // fetch reads an explicitly undefined redirect as absent, so the default comes last
@@ -163,7 +173,8 @@ export function httpTransport(
     const headers = requestHeaders(
       sinkHeaders, message, transportHeaders, headersFrom(sendOptions?.headers),
     );
-    const combinedSignal = combineSignals(sendSignal);
+    const timeout = timeoutMs === undefined ? undefined : timeoutSignal(timeoutMs);
+    const combinedSignal = combineSignals(sendSignal, timeout?.signal);
     try {
       let response: Response;
       try {
@@ -174,9 +185,13 @@ export function httpTransport(
           signal: combinedSignal.signal,
         });
       } catch (cause) {
-        throw combinedSignal.signal?.aborted
-          ? new HTTPTransportError("aborted", { cause: combinedSignal.signal.reason ?? cause })
-          : new HTTPTransportError("network", { cause });
+        const signal = combinedSignal.signal;
+        if (!signal?.aborted) {
+          throw new HTTPTransportError("network", { cause });
+        }
+        // the timer's own reason tells it apart from a caller's AbortSignal.timeout()
+        const kind = timeout !== undefined && signal.reason === timeout.reason ? "timeout" : "aborted";
+        throw new HTTPTransportError(kind, { cause: signal.reason ?? cause });
       }
 
       const handled = await handleResponse(response, responseHandler);
@@ -191,6 +206,7 @@ export function httpTransport(
         : { response, bodyError: handled.error };
     } finally {
       combinedSignal.dispose();
+      timeout?.dispose();
     }
   }
 
@@ -211,6 +227,25 @@ function responseHandlerFrom(value: unknown): HTTPResponseHandler<unknown> {
     throw new TypeError("options.responseHandler must be a function");
   }
   return value as HTTPResponseHandler<unknown>;
+}
+
+/**
+ * Validate the time limit for each send
+ *
+ * @param {unknown} value the timeout supplied by the caller, if any
+ * @returns {number|undefined} the timeout in milliseconds, or undefined when there is none
+ */
+function timeoutFrom(value: unknown): number | undefined {
+  if (value === undefined || value === null) {
+    return undefined;
+  }
+  if (typeof value !== "number" || !Number.isSafeInteger(value) || value < 0) {
+    throw new TypeError("options.timeout must be a non-negative safe integer");
+  }
+  if (value > MAX_TIMEOUT_MS) {
+    throw new RangeError(`options.timeout cannot be greater than ${MAX_TIMEOUT_MS}`);
+  }
+  return value;
 }
 
 /**
@@ -412,6 +447,8 @@ function errorMessage(kind: HTTPTransportErrorKind, details: HTTPTransportErrorD
       return `HTTP transport received a non-2xx response: ${details.response?.status}`;
     case "aborted":
       return "HTTP transport request was aborted";
+    case "timeout":
+      return "HTTP transport request timed out";
     default:
       return "HTTP transport request failed";
   }

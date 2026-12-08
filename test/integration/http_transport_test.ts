@@ -981,7 +981,7 @@ describe("Built-in HTTP transport", () => {
 
   it("Rejects unsupported transport options when the transport is created", () => {
     for (const options of [
-      { signal: new AbortController().signal }, { timeout: 1000 }, { timeout: undefined },
+      { signal: new AbortController().signal }, { signal: undefined },
       { method: "GET" }, { url: "https://other.example" }, { mode: Mode.STRUCTURED },
       { redirect: "follow" }, { responseHanlder: async () => "receipt" },
     ]) {
@@ -991,8 +991,8 @@ describe("Built-in HTTP transport", () => {
     }
     expect(() => httpTransport(UNREACHABLE_URL, {
       // @ts-expect-error unsupported transport options are rejected statically
-      timeout: 1000,
-    })).to.throw(TypeError, "unsupported HTTP transport option: timeout");
+      method: "GET",
+    })).to.throw(TypeError, "unsupported HTTP transport option: method");
   });
 
   it("Rejects unsupported message options in the transport and its emitter", async () => {
@@ -1077,10 +1077,16 @@ describe("Built-in HTTP transport", () => {
     expect(() => httpTransport("https://events.example.com", {
       responseHandler: "text" as never,
     })).to.throw(TypeError, "options.responseHandler must be a function");
+    for (const timeout of [-1, 1.5, Number.NaN, "10" as never]) {
+      expect(() => httpTransport("https://events.example.com", { timeout }), `${timeout}`)
+        .to.throw(TypeError, "options.timeout must be a non-negative safe integer");
+    }
+    expect(() => httpTransport("https://events.example.com", { timeout: 2_147_483_648 }))
+      .to.throw(RangeError);
   });
 });
 
-async function transportErrorFrom(emitted: Promise<unknown>): Promise<HTTPTransportError> {
+export async function transportErrorFrom(emitted: Promise<unknown>): Promise<HTTPTransportError> {
   const error = await emitted.then(() => undefined, (reason: unknown) => reason);
   expect(error).to.be.instanceOf(HTTPTransportError);
   return error as HTTPTransportError;

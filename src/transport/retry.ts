@@ -43,14 +43,14 @@ const RETRY_AFTER_STATUSES = new Set([429, 503]);
 
 /**
  * Decide whether the built-in HTTP transport reported a failure which is commonly temporary.
- * Network failures and HTTP 408, 425, 429, 500, 502, 503 and 504 are retried. Aborts, other
- * status codes and errors from custom transports are not.
+ * Network failures, timeouts and HTTP 408, 425, 429, 500, 502, 503 and 504 are retried. Aborts,
+ * other status codes and errors from custom transports are not.
  *
  * @param {unknown} error the error reported by an emitter
  * @returns {boolean} whether another HTTP send may succeed
  */
 export function isRetryableHTTPError(error: unknown): boolean {
-  if (error instanceof HTTPTransportError && error.kind === "network") {
+  if (error instanceof HTTPTransportError && (error.kind === "network" || error.kind === "timeout")) {
     return true;
   }
   const response = httpStatusResponse(error);

@@ -97,8 +97,8 @@ main().catch(console.error);
 
 A 2xx response resolves with the native Fetch `Response` and its body, read as
 text by default. Anything else rejects with an `HTTPTransportError`, whose
-`kind` separates a response that was not 2xx from an abort and from a request
-that never reached a response.
+`kind` separates a response that was not 2xx from an abort, a timeout and a
+request that never reached a response.
 
 The body of a response that was not 2xx is on the error as `error.body`.
 `error.response` cannot be read a second time. If reading the body failed,
@@ -135,17 +135,20 @@ Other headers, such as `authorization`, `traceparent` and `baggage`, can be adde
 or overridden. `host` and `content-length` are controlled by Fetch and are
 rejected. Invalid headers reject with a `TypeError` before the request is sent.
 
-There is no timeout option: a deadline is an `AbortSignal` passed with the
-message.
+Set `timeout` to limit each send, in milliseconds. A send which gets no
+response in time rejects with an `HTTPTransportError` whose `kind` is
+`timeout`. A send ended by the signal passed with the event rejects with
+`aborted` instead.
 
 ```js
 const emit = emitterFor(httpTransport("https://my.receiver.com/endpoint", {
   headers: { authorization: `Bearer ${process.env.RECEIVER_TOKEN}` },
   responseHandler: (response) => response.json(),
+  timeout: 10000,
 }));
 
 async function main() {
-  await emit(ce, { signal: AbortSignal.timeout(10000) });
+  await emit(ce);
 }
 
 main().catch(console.error);
@@ -185,7 +188,7 @@ counts the first send, so this emitter makes at most five requests:
 import { CloudEvent, emitterFor, httpTransport, withRetry } from "cloudevents";
 
 const emit = withRetry(
-  emitterFor(httpTransport("https://events.example.com/orders")),
+  emitterFor(httpTransport("https://events.example.com/orders", { timeout: 10000 })),
   { maxAttempts: 5 },
 );
 const orderCreated = new CloudEvent({
@@ -201,11 +204,14 @@ async function main() {
 main().catch(console.error);
 ```
 
+Each attempt gets its own `timeout`, while the signal passed with the event
+limits the whole delivery.
+
 The default retry policy handles failures which are commonly temporary:
 
 | Failure reported by the emitter | Retried by default |
 | ------------------------------- | ------------------ |
-| Network failure before a response | Yes |
+| Network failure or timeout before a response | Yes |
 | HTTP 408, 425, 429, 500, 502, 503 or 504 | Yes |
 | An aborted send or another HTTP status | No |
 | An error from a custom transport | No |

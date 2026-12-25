@@ -194,6 +194,41 @@ describe("HTTP transport", () => {
     expect(event.validate()).to.be.true;
   });
 
+  [V1, V03].forEach((specversion) => {
+    const binaryMessage = (headers: Record<string, string>): Message => ({
+      body: JSON.stringify(data),
+      headers: {
+        [CONSTANTS.CE_HEADERS.ID]: id,
+        [CONSTANTS.CE_HEADERS.SOURCE]: source,
+        [CONSTANTS.CE_HEADERS.TYPE]: type,
+        [CONSTANTS.CE_HEADERS.SPEC_VERSION]: specversion,
+        ...headers,
+      },
+    });
+
+    ["ce-datacontenttype", "Ce-DataContentType"].forEach((name) => {
+      it(`Prefers content-type over ${name} in binary mode for version ${specversion}`, () => {
+        const event = HTTP.toEvent(binaryMessage({
+          [name]: "text/xml",
+          "Content-Type": datacontenttype,
+        })) as CloudEvent;
+        expect(event.datacontenttype).to.equal(datacontenttype);
+        expect(event.data).to.deep.equal(data);
+        expect(() => event.validate()).not.to.throw();
+        const { headers } = HTTP.binary(event);
+        expect(headers[CONSTANTS.HEADER_CONTENT_TYPE]).to.equal(datacontenttype);
+        expect(Object.keys(headers).map((key) => key.toLowerCase())).not.to.include("ce-datacontenttype");
+      });
+
+      it(`Uses ${name} when there is no content-type for version ${specversion}`, () => {
+        const event = HTTP.toEvent(binaryMessage({ [name]: datacontenttype })) as CloudEvent;
+        expect(event.datacontenttype).to.equal(datacontenttype);
+        expect(event.data).to.deep.equal(data);
+        expect(() => event.validate()).not.to.throw();
+      });
+    });
+  });
+
   it("Respects extension attribute casing (even if against spec)", () => {
     // Now create a message that is an event
     const message = {

@@ -137,6 +137,9 @@ export const v1headerMap: Readonly<{ [key: string]: MappedParser }> = Object.fre
   [CONSTANTS.STRUCTURED_ATTRS_1.DATA_SCHEMA]: parser(CONSTANTS.BINARY_HEADERS_1.DATA_SCHEMA),
 });
 
+// The spec does not allow this header in binary mode, but a sender may still include it
+const CE_DATACONTENTTYPE = `${CONSTANTS.EXTENSIONS_PREFIX}${CONSTANTS.CE_ATTRIBUTES.CONTENT_TYPE}`;
+
 export const v1binaryParsers: Record<string, MappedParser> = Object.freeze({
   [CONSTANTS.CE_HEADERS.TYPE]: parser(CONSTANTS.CE_ATTRIBUTES.TYPE),
   [CONSTANTS.CE_HEADERS.SPEC_VERSION]: parser(CONSTANTS.CE_ATTRIBUTES.SPEC_VERSION),
@@ -146,6 +149,8 @@ export const v1binaryParsers: Record<string, MappedParser> = Object.freeze({
   [CONSTANTS.BINARY_HEADERS_1.DATA_SCHEMA]: parser(CONSTANTS.STRUCTURED_ATTRS_1.DATA_SCHEMA),
   [CONSTANTS.CE_HEADERS.SUBJECT]: parser(CONSTANTS.CE_ATTRIBUTES.SUBJECT),
   [CONSTANTS.CE_ATTRIBUTES.CONTENT_TYPE]: parser(CONSTANTS.CE_ATTRIBUTES.CONTENT_TYPE),
+  // Must come before content-type, which overrides it when both are present
+  [CE_DATACONTENTTYPE]: parser(CONSTANTS.CE_ATTRIBUTES.CONTENT_TYPE),
   [CONSTANTS.HEADER_CONTENT_TYPE]: parser(CONSTANTS.CE_ATTRIBUTES.CONTENT_TYPE),
 });
 
@@ -187,6 +192,8 @@ export const v03binaryParsers: Record<string, MappedParser> = Object.freeze({
   [CONSTANTS.BINARY_HEADERS_03.SCHEMA_URL]: parser(CONSTANTS.STRUCTURED_ATTRS_03.SCHEMA_URL),
   [CONSTANTS.CE_HEADERS.SUBJECT]: parser(CONSTANTS.CE_ATTRIBUTES.SUBJECT),
   [CONSTANTS.BINARY_HEADERS_03.CONTENT_ENCODING]: parser(CONSTANTS.STRUCTURED_ATTRS_03.CONTENT_ENCODING),
+  // Must come before content-type, which overrides it when both are present
+  [CE_DATACONTENTTYPE]: parser(CONSTANTS.CE_ATTRIBUTES.CONTENT_TYPE),
   [CONSTANTS.HEADER_CONTENT_TYPE]: parser(CONSTANTS.CE_ATTRIBUTES.CONTENT_TYPE),
 });
 

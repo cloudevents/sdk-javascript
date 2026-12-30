@@ -230,6 +230,12 @@ See: https://github.com/cloudevents/spec/blob/v1.0/spec.md#type-system`);
     event: CloudEventV1<any>,
     options: Partial<CloudEventV1<any>>,
     strict = true): CloudEvent<any> {
-      return new CloudEvent(Object.assign({}, event, options), strict);
+      const properties = Object.assign({}, event, options);
+      if (options.data !== undefined && options.data_base64 === undefined) {
+        delete properties.data_base64;
+      } else if (options.data_base64 !== undefined && options.data === undefined) {
+        delete properties.data;
+      }
+      return new CloudEvent(properties, strict);
     }
 }

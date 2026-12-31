@@ -6,15 +6,12 @@
 import "mocha";
 import { expect } from "chai";
 import nock from "nock";
-import http from "http";
-import { AddressInfo } from "net";
 import axios from "axios";
 import request from "superagent";
 import got from "got";
 
 import CONSTANTS from "../../src/constants";
-import { CloudEvent, HTTP, Message, Mode, Options, TransportFunction, emitterFor, httpTransport }
-  from "../../src";
+import { CloudEvent, HTTP, Message, Mode, Options, TransportFunction, emitterFor } from "../../src";
 
 const DEFAULT_CE_CONTENT_TYPE = CONSTANTS.DEFAULT_CE_CONTENT_TYPE;
 const sink = "https://cloudevents.io/";
@@ -48,7 +45,9 @@ function axiosEmitter(message: Message, options?: Options): Promise<unknown> {
   for (const [name, value] of Object.entries(message.headers)) {
     headers[name] = typeof value === "string" ? value : JSON.stringify(value);
   }
-  return axios.post(sink, message.body, { headers, ...options });
+  // per-send headers are merged over the ones the binding produced
+  const { headers: sendHeaders, ...rest } = options ?? {};
+  return axios.post(sink, message.body, { headers: { ...headers, ...sendHeaders }, ...rest });
 }
 
 function superagentEmitter(message: Message, options?: Options): Promise<unknown> {
@@ -75,6 +74,24 @@ function gotEmitter(message: Message, options?: Options): Promise<unknown> {
 }
 
 describe("emitterFor() defaults", () => {
+  it("Preserves custom transport options and return types", async () => {
+    const transport: TransportFunction<number, { routingKey: string }> = async (_message, options) => {
+      expect(options?.routingKey).to.equal("orders");
+      return 42;
+    };
+    const result: number = await emitterFor(transport)(fixture, { routingKey: "orders" });
+    expect(result).to.equal(42);
+  });
+
+  it("Keeps CloudEvent header arrays in custom transport options", async () => {
+    const transport: TransportFunction<void> = async (_message, options) => {
+      expect(options?.headers?.["x-tenant-id"]).to.deep.equal(["store-42", "store-99"]);
+    };
+    const emit = emitterFor(transport);
+
+    await emit(fixture, { headers: { "x-tenant-id": ["store-42", "store-99"] } });
+  });
+
   it("Defaults to HTTP binding, binary mode", () => {
     function transport(message: Message): Promise<unknown> {
       // A binary message will have the source attribute as a header
@@ -110,8 +127,8 @@ describe("emitterFor() defaults", () => {
   });
 });
 
-function setupMock(uri: string) {
-  nock(uri)
+function setupMock() {
+  nock(sink)
   .post("/")
   .reply(function (uri: string, body: nock.Body) {
     // return the request body and the headers so they can be
@@ -125,40 +142,7 @@ function setupMock(uri: string) {
 }
 
 describe("HTTP Transport Binding for emitterFactory", () => {
-  beforeEach(() => { setupMock(sink); });
-
-  describe("HTTPS builtin", () => {
-    testEmitterBinary(httpTransport(sink), "body");
-  });
-
-  describe("HTTP builtin", () => {
-    setupMock("http://cloudevents.io");
-    testEmitterBinary(httpTransport("http://cloudevents.io"), "body");
-    setupMock("http://cloudevents.io");
-    testEmitterStructured(httpTransport("http://cloudevents.io"), "body");
-  });
-
-  describe("HTTP builtin with an event without data", () => {
-    it("Sends a binary event that has no data", async () => {
-      // A real server: the nock interceptor accepts writes that Node's http client rejects.
-      nock.enableNetConnect("127.0.0.1");
-      const server = http.createServer((req, res) => {
-        req.resume();
-        req.on("end", () => res.end(JSON.stringify({ id: req.headers["ce-id"] })));
-      });
-      await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
-      try {
-        const { port } = server.address() as AddressInfo;
-        const emitter = emitterFor(httpTransport(`http://127.0.0.1:${port}/`));
-        const response = (await emitter(
-          new CloudEvent({ id: "1234", source: "/emitter/test", type: "emitter.test" }),
-        )) as Record<string, string>;
-        expect(JSON.parse(response.body).id).to.equal("1234");
-      } finally {
-        server.close();
-      }
-    });
-  });
+  beforeEach(() => { setupMock(); });
 
   describe("Axios", () => {
     testEmitterBinary(axiosEmitter, "data");

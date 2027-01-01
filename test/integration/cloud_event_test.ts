@@ -147,6 +147,42 @@ describe("A CloudEvent", () => {
   });
 });
 
+describe("Cloning a CloudEvent with binary data", () => {
+  const ce = new CloudEvent({ ...fixture, datacontenttype: "image/png", data: imageData });
+  const newData = Uint8Array.from([1, 2, 3]);
+
+  it("keeps the data when only attributes change", () => {
+    const copy = ce.cloneWith({ id: "456" });
+    expect(copy.data).to.deep.equal(imageData);
+    expect(copy.data_base64).to.equal(image_base64);
+  });
+
+  it("replaces the data with an object", () => {
+    const copy = ce.cloneWith({ datacontenttype: "application/json", data: { lunch: "tacos" } });
+    expect(copy.data).to.deep.equal({ lunch: "tacos" });
+    expect(copy.data_base64).to.equal(undefined);
+    expect(JSON.parse(copy.toString()).data).to.deep.equal({ lunch: "tacos" });
+  });
+
+  it("replaces the data with an empty string", () => {
+    const copy = ce.cloneWith({ datacontenttype: "text/plain", data: "" });
+    expect(copy.data).to.equal("");
+    expect(copy.data_base64).to.equal(undefined);
+  });
+
+  it("replaces the data with other binary data", () => {
+    const copy = ce.cloneWith({ data: newData });
+    expect(copy.data).to.deep.equal(newData);
+    expect(copy.data_base64).to.equal(asBase64(newData));
+  });
+
+  it("replaces the data with data_base64", () => {
+    const copy = ce.cloneWith({ data_base64: asBase64(newData) });
+    expect(copy.data).to.deep.equal(newData);
+    expect(copy.data_base64).to.equal(asBase64(newData));
+  });
+});
+
 describe("A 1.0 CloudEvent", () => {
   it("has retreivable source and type attributes", () => {
     const ce = new CloudEvent(fixture);

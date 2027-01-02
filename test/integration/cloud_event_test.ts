@@ -144,6 +144,41 @@ describe("A CloudEvent", () => {
       expect(json.data).to.not.exist;
       expect(json.data_base64).to.be.equal("AQID");
     });
+
+    it("does not return data field for empty binary payloads when data_base64 is empty string", () => {
+      const binaryData = new Uint8Array(0);
+
+      const ce = new CloudEvent({
+        ...fixture,
+        data: binaryData
+      });
+
+      expect(ce.data).to.equal(binaryData);
+      expect(ce.data_base64).to.equal("");
+
+      const json = ce.toJSON();
+      expect(json.data).to.be.undefined;
+      expect(json.data_base64).to.equal("");
+      expect(JSON.parse(JSON.stringify(ce))).to.not.have.property("data");
+    });
+
+    it("decodes empty data_base64 string to an empty Uint8Array", () => {
+      const ce = new CloudEvent({
+        id,
+        specversion: V1,
+        source,
+        type,
+        data_base64: ""
+      });
+
+      expect(ce.data).to.be.instanceOf(Uint8Array);
+      expect(ce.data).to.have.lengthOf(0);
+      expect(ce.data_base64).to.equal("");
+
+      const json = ce.toJSON();
+      expect(json.data).to.be.undefined;
+      expect(json.data_base64).to.equal("");
+    });
   });
 });
 

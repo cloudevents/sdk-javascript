@@ -84,7 +84,7 @@ export class CloudEvent<T = undefined> implements CloudEventV1<T> {
 
     this.data_base64 = properties.data_base64 as string;
 
-    if (this.data_base64) {
+    if (typeof this.data_base64 === "string") {
       this.data = base64AsBinary(this.data_base64) as unknown as T;
     }
 
@@ -144,7 +144,7 @@ See: https://github.com/cloudevents/spec/blob/v1.0/spec.md#type-system`);
     const event = { ...this };
     event.time = new Date(this.time as string).toISOString();
 
-    if (event.data_base64 && event.data) {
+    if (typeof event.data_base64 === "string" && event.data !== undefined) {
       delete event.data;
     }
 
